@@ -15,7 +15,7 @@ import argparse, difflib, hashlib, json, re, subprocess, sys
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "2"
+VERSION = "3"
 SKILL = Path(__file__).resolve().parent.parent
 ASSETS = SKILL / "assets"
 
@@ -35,7 +35,8 @@ OLD_MATCHERS = {"startup"}  # matchers earlier versions wrote; safe to upgrade
 # sha256 of files exactly as earlier skill versions wrote them. A repo copy that
 # matches one of these was never edited by hand, so it is safe to upgrade.
 # Anything else is the human's edit and is kept (reported as CONFLICT).
-STOCK_PROCESS = {"ed84d0f8005d1171cb6dbc672ea723b40907a59c87f51ed6d55d9612e2b3b02e": "1"}
+STOCK_PROCESS = {"ed84d0f8005d1171cb6dbc672ea723b40907a59c87f51ed6d55d9612e2b3b02e": "1",
+                 "d8337814fa9fb76abbfed041fee7a4dbaef3c43e6e2c2cf8e91fb64545a607bd": "2"}
 STOCK_CHECK = {"699cd78ed1e51c9e4c0a53e6ba6d08a0c68edaa2921f7f52cbeb627da0fe2178": "1",
                "cede65e00831129cc5138f81cfe1ef5028bfe6aa20ca1c386271cb95d358abae": "2.0"}
 

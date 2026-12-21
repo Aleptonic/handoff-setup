@@ -52,6 +52,10 @@ Agents take turns, one at a time, in this one checkout.
 1. Run `scripts/handoff-check.sh --start`. It records what is already
    uncommitted, so the end check counts only your changes. If it lists files,
    read their diff first: they may be the last agent's unsaved work.
+   The last session probably ended without a handoff. Rebuild its entry from
+   the diff and mark it `reconstructed`. Say what the diff shows. List what it
+   cannot tell you (the why, what was checked) under Next, and ask the human.
+   Do not write guesses into the log as facts.
    Claude Code and Codex run this automatically (SessionStart hook; Codex
    asks the human to trust the hook once).
 2. Read `TASKS.md` "Now", then the top entries of `HANDOFF.md`.

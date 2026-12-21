@@ -86,7 +86,7 @@ Three real entries, shortened and anonymised, are in [`examples/HANDOFF.example.
 
 ## Cost
 
-The process block in `AGENTS.md` is about 4.7 KB, roughly 1,200 tokens (a 4-characters-per-token estimate), loaded by every agent every session. The Stop hook makes an agent commit and update `HANDOFF.md` after any turn that changed files, which adds tool calls. That is the point, but it is strict. To run the check by hand instead of per turn, install with `--skip claude-hooks,codex` and run `scripts/handoff-check.sh` at session end.
+The process block in `AGENTS.md` is about 5 KB, roughly 1,250 tokens (a 4-characters-per-token estimate), loaded by every agent every session. The Stop hook makes an agent commit and update `HANDOFF.md` after any turn that changed files, which adds tool calls. That is the point, but it is strict. To run the check by hand instead of per turn, install with `--skip claude-hooks,codex` and run `scripts/handoff-check.sh` at session end.
 
 ## Known limits
 
