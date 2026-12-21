@@ -63,7 +63,7 @@ The installer is safe to re-run. It plans first, touches only text between its o
 | Agent | How it follows the protocol |
 |---|---|
 | **Claude Code** | Reads `CLAUDE.md`, which imports `AGENTS.md`. Hooks run the check automatically. |
-| **Codex** | Reads `AGENTS.md`. `.codex/hooks.json` is written for it, but Codex asks you to review and trust each hook once (`/hooks`). Until then, run the check by hand. |
+| **Codex** | Reads `AGENTS.md` and runs `.codex/hooks.json`. Codex asks you to review and trust each hook once (`/hooks`); after that the check runs automatically. Until then, run it by hand. |
 | **Local models** | Any agent that reads `AGENTS.md`, runs shell commands and commits can follow the same files. See [docs/local-agents.md](docs/local-agents.md). |
 | **ChatGPT (web)** | No repo access: paste `TASKS.md`, `HANDOFF.md` and the one spec, then commit what it returns. |
 
