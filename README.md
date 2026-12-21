@@ -76,6 +76,8 @@ A `HANDOFF.md` entry looks like this:
   Next: <single next step>. Blockers: <none / what>.
 ```
 
+Three real entries, shortened and anonymised, are in [`examples/HANDOFF.example.md`](examples/HANDOFF.example.md).
+
 ## What it is not
 
 - **Not an orchestrator or runtime.** It does not run agents, schedule work, sandbox them or connect them to other tools. It is the bookkeeping layer: tasks, claims and a written trail that any agent can pick up.
