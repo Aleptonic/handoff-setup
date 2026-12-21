@@ -1,0 +1,21 @@
+name: smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Smoke test
+        run: bash tests/smoke.sh
+      - name: Smoke test with the system bash (macOS ships 3.2)
+        if: runner.os == 'macOS'
+        run: /bin/bash tests/smoke.sh
