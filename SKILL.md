@@ -24,7 +24,7 @@ skill. The skill only saves the human from rebuilding them by hand.
 `scripts/bootstrap.py` does the file work, so every run behaves the same.
 Judgment (what the project is, which decisions are on record) is yours and the human's.
 
-**Cost, so the human can decide.** The process block is about 4.6 KB and every
+**Cost, so the human can decide.** The process block is about 5 KB (roughly 1,250 tokens) and every
 agent loads it every session. The Stop hook makes the agent commit and update
 `HANDOFF.md` after any turn that changed files, which adds tool calls and tokens.
 That is the point (nothing is lost when a session dies), but it is strict. A human
