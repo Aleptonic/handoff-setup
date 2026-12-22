@@ -9,7 +9,7 @@ The protocol is plain files in git, so it does not care where the model runs. An
 1. It reads `AGENTS.md` (Codex does; OpenCode creates and reads one; Claude Code reads it through the `@AGENTS.md` import in `CLAUDE.md`).
 2. It can run shell commands, to call `scripts/handoff-check.sh`.
 3. It can edit files and make commits.
-4. Its model can follow a rules block of about 1,200 tokens and use tools reliably. This is the part that varies most with small models.
+4. Its model can follow a rules block of about 1,250 tokens and use tools reliably. This is the part that varies most with small models.
 
 ## Launching an agent against a local model
 
@@ -53,7 +53,7 @@ Without a hook this is a report after the session, not a gate. It tells you what
 
 These are risks to plan for, not measured results.
 
-- **Context budget.** The process block takes about 1,200 tokens of every session. Local setups often run with 16k or 32k context windows, so keep the project block in `AGENTS.md` short and give each task a single small spec.
+- **Context budget.** The process block takes about 1,250 tokens of every session. Local setups often run with 16k or 32k context windows, so keep the project block in `AGENTS.md` short and give each task a single small spec.
 - **Tool use varies by model.** Some local models can analyse code but fail to create or edit files. Test one before trusting it with a task.
 - **Rules can be skipped.** The check catches two things: uncommitted work and a stale log. Everything else in the protocol depends on the model following instructions, so review the diff, as the protocol already requires.
 
