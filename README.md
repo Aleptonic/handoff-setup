@@ -93,7 +93,7 @@ The process block in `AGENTS.md` is about 5 KB, roughly 1,250 tokens (a 4-charac
 ## Known limits
 
 - Developed and used on macOS. CI runs the smoke test on Linux and macOS. Windows is untested; use WSL or Git Bash.
-- Direct commits to `main` suit a solo developer or a small trusted group, not a branch-and-PR team. You can continue the same workflow by explicitly changing the branch. No need to reset it again.
+- Direct commits to `main` suit a solo developer or a small trusted group, not a branch-and-PR team. To work on another branch, check it out and tell the agent to commit there. The files and hooks keep working on that branch, so you do not need to re-run the installer.
 - Hook behavior depends on your Claude Code and Codex versions.
 - Existing hand-written handoff rules in `AGENTS.md` are detected and not duplicated, conflicting rules need to be handled by you (the HUMAN).
 
