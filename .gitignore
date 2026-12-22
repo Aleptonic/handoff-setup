@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Maintainer-only notes: roadmap, promotion, private context. Never pushed.
+maintainer-notes/
+
+# Personal Claude Code settings
+.claude/settings.local.json
