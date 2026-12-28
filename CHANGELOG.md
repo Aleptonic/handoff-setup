@@ -2,6 +2,11 @@
 
 Two versions matter here. The **skill release** (this file, git tags) is what you clone. The **process rules version** (`v3` today) is stamped into each repo's `AGENTS.md` and changes only when the rules themselves change.
 
+## 0.1.2 (2026-12-28)
+
+- Self-update now tracks the `stable` branch, which moves only to tagged releases, instead of `main`. Clones on `main` switch to `stable` once on their next run. The README clone command uses `-b stable`.
+- `.gitignore` trimmed to what this repo needs.
+
 ## 0.1.1 (2026-12-21)
 
 - Process rules v3: an agent that finds a previous session's unsaved work rebuilds the entry from the diff, marks it `reconstructed` and lists what it could not tell.

@@ -40,10 +40,14 @@ runs `.codex/hooks.json` once the human trusts each hook; its matcher stays
 
 Run the script as `python3 ~/.claude/skills/handoff-setup/scripts/bootstrap.py <cmd> --repo <path>`.
 
-0. **Update the skill (quiet, optional).** If the skill folder is a git clone, run
-   `git -C ~/.claude/skills/handoff-setup pull --ff-only`. If it fails (offline, not a clone,
-   local edits), say so in one line and carry on with the installed version. Updating the skill
-   does not touch any repo: the repo's rules change only through `plan` and `apply` below.
+0. **Update the skill (quiet, optional).** If the skill folder is a git clone, update it from
+   the `stable` branch, which only ever points at tagged releases (pushes to `main` do not reach you):
+   `git -C ~/.claude/skills/handoff-setup fetch -q origin stable`, then, if the clone is still on
+   `main`, `git -C ~/.claude/skills/handoff-setup checkout -q stable` (one-time switch), then
+   `git -C ~/.claude/skills/handoff-setup pull -q --ff-only origin stable`. If any step fails
+   (offline, not a clone, local edits, no `stable` branch yet), say so in one line and carry on with
+   the installed version. Updating the skill does not touch any repo: the repo's rules change only
+   through `plan` and `apply` below.
 1. **Scan.** Run `scan`. If it says `NOT_A_GIT_REPO`, offer `git init` and stop until the human agrees.
    Read `handoff_state`:
    - `none`: first run.

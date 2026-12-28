@@ -38,7 +38,7 @@ Requires `git`, `bash` and `python3`.
 
 ```bash
 # 1. Install the skill (Claude Code reads ~/.claude/skills; Codex reads ~/.agents/skills)
-git clone https://github.com/Aleptonic/handoff-setup ~/.claude/skills/handoff-setup
+git clone -b stable https://github.com/Aleptonic/handoff-setup ~/.claude/skills/handoff-setup
 ln -s ~/.claude/skills/handoff-setup ~/.agents/skills/handoff-setup   # symlink, do not copy
 
 # 2. In any git repo, preview what would change (writes nothing)
@@ -58,7 +58,7 @@ With Claude Code installed you can also just ask: "set up the handoff in this re
 
 The installer is safe to re-run. It plans first, touches only text between its own markers, never overwrites a file it did not create, and upgrades its own older unedited files while reporting a conflict on anything you edited. Options: `--project FILE` (JSON with `what`, `layout`, `decisions`, `commands`, `style`), `--agent NAME`, `--skip codex,claude-hooks`.
 
-**Updating.** If you installed by `git clone`, the skill pulls its own latest version each time it runs. Your repos change only when you approve a `plan`, so run `/handoff-setup` in a repo to bring its rules up to date. See the [changelog](CHANGELOG.md).
+**Updating.** If you installed by `git clone`, the skill pulls its latest release from the `stable` branch each time it runs (`stable` moves only to tagged releases, so unreleased work on `main` never reaches you). Your repos change only when you approve a `plan`, so run `/handoff-setup` in a repo to bring its rules up to date. See the [changelog](CHANGELOG.md).
 
 ## Usage by agent
 
