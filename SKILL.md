@@ -19,7 +19,7 @@ skill. The skill only saves the human from rebuilding them by hand.
 | `TASKS.md` | Task queue and a "Now" line |
 | `HANDOFF.md` | Append-only log, newest first. The first entry is written by this skill, with the real date and time, so the trail starts with where the system came from |
 | `scripts/handoff-check.sh` | Fails the session if work or reasoning was left uncommitted |
-| `.claude/settings.json`, `.codex/hooks.json` | Run the check at session start and after each turn (merged, never replaced) |
+| `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` | Run the check at session start and after each turn, for Claude Code, Codex and Antigravity (merged, never replaced) |
 
 `scripts/bootstrap.py` does the file work, so every run behaves the same.
 Judgment (what the project is, which decisions are on record) is yours and the human's.
@@ -28,13 +28,16 @@ Judgment (what the project is, which decisions are on record) is yours and the h
 agent loads it every session. The Stop hook makes the agent commit and update
 `HANDOFF.md` after any turn that changed files, which adds tool calls and tokens.
 That is the point (nothing is lost when a session dies), but it is strict. A human
-who does not want it per turn can pass `--skip claude-hooks,codex` and run
+who does not want it per turn can pass `--skip claude-hooks,codex,antigravity` and run
 `scripts/handoff-check.sh` by hand at session end.
 
 **Hooks.** Claude Code re-records the baseline on `startup`, `resume` and `clear`,
 never on compaction (that would hide the session's own uncommitted work). Codex
 runs `.codex/hooks.json` once the human trusts each hook; its matcher stays
-`startup`, because changing a hook makes Codex ask for trust again.
+`startup`, because changing a hook makes Codex ask for trust again. Antigravity runs
+`.agents/hooks.json` (one named hook, `handoff-check`) with no trust prompt, so point the human at
+that file in the plan. Its hooks answer in JSON (`--agy-start`, `--agy-hook`); exit codes do not
+block a stop there. It fires the start hook only for a new conversation, not on resume.
 
 ## Workflow
 
@@ -70,13 +73,14 @@ Run the script as `python3 ~/.claude/skills/handoff-setup/scripts/bootstrap.py <
    CREATE / UPDATE / NOOP / CONFLICT with a diff, and writes nothing. Summarise it for the human
    in plain words and ask for approval before applying. Never skip this, because the human's
    existing files are the thing most at risk.
-4. **Apply.** Run `apply` with the same options. Pass `--skip codex` or `--skip claude-hooks` if
-   the human does not use that tool.
-5. **Commit, only if asked.** Stage by path (`AGENTS.md CLAUDE.md TASKS.md HANDOFF.md scripts/handoff-check.sh .claude .codex`),
+4. **Apply.** Run `apply` with the same options. Pass `--skip codex`, `--skip claude-hooks` or
+   `--skip antigravity` if the human does not use that tool.
+5. **Commit, only if asked.** Stage by path (`AGENTS.md CLAUDE.md TASKS.md HANDOFF.md scripts/handoff-check.sh .claude .codex .agents`),
    commit as `[claude:arch] add multi-agent handoff system`, then run `scripts/handoff-check.sh`
    and confirm it exits 0. Do not push unless the human asks.
 6. **Tell the human** how the other agents use it: Codex reads `AGENTS.md` and runs the check
    through `.codex/hooks.json` after the human trusts the hooks once (or by hand with `--skip codex`);
+   Antigravity reads `AGENTS.md` and runs `.agents/hooks.json` without asking;
    ChatGPT on the web gets `TASKS.md`, `HANDOFF.md` and one spec pasted in, and the human commits what it returns.
 
 ## Re-running (refresh)
@@ -112,8 +116,8 @@ only touches text between its own markers, so the human's own sections survive.
   old file's sha256 to `STOCK_CHECK`. Otherwise repos on the old version report CONFLICT instead of upgrading.
   Keep the old and new copies in `tests/fixtures/` (`process/v<N>.md`, `check/<label>.sh`, `check/current.sh`);
   `tests/test_bootstrap.py` fails until the fixtures and hashes agree.
-- **Two installed copies:** Codex reads `~/.agents/skills`. Keep that entry a symlink to
-  `~/.claude/skills/handoff-setup`, never a copy, so the two cannot drift.
+- **Installed copies:** Codex reads `~/.agents/skills` and Antigravity reads `~/.gemini/config/skills`.
+  Keep those entries symlinks to `~/.claude/skills/handoff-setup`, never copies, so they cannot drift.
 - **Nested `.claude` folders** (for example inside an app subfolder) are not touched. The hooks
   use `git rev-parse --show-toplevel`, so a root-level hook works from any subfolder.
 - **Entries are history.** Never edit older HANDOFF entries; the script prepends.

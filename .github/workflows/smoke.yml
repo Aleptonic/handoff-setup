@@ -21,3 +21,6 @@ jobs:
       - name: Smoke test with the system bash (macOS ships 3.2)
         if: runner.os == 'macOS'
         run: /bin/bash tests/smoke.sh
+      - name: Bootstrap tests with the system bash (macOS ships 3.2)
+        if: runner.os == 'macOS'
+        run: TEST_BASH=/bin/bash python3 tests/test_bootstrap.py

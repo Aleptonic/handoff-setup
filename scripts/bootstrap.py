@@ -2,7 +2,7 @@
 """handoff-setup: scan a repo, plan the multi-agent handoff files, apply them.
 
   bootstrap.py scan  [--repo PATH]
-  bootstrap.py plan  [--repo PATH] [--project FILE] [--agent NAME] [--skip codex,claude-hooks]
+  bootstrap.py plan  [--repo PATH] [--project FILE] [--agent NAME] [--skip codex,claude-hooks,antigravity]
   bootstrap.py apply [same options]            # writes; `plan` never writes
 
 Rules the script keeps, so the skill is safe to run in any repo and to re-run:
@@ -31,6 +31,14 @@ STOP_CMD = f'"$(git rev-parse --show-toplevel)/{CHECK}" --hook'
 HOOKS = {".claude/settings.json": {"SessionStart": ("startup|resume|clear", START_CMD), "Stop": (None, STOP_CMD)},
          ".codex/hooks.json": {"SessionStart": ("startup", START_CMD), "Stop": (None, STOP_CMD)}}
 OLD_MATCHERS = {"startup"}  # matchers earlier versions wrote; safe to upgrade
+# Antigravity: one named hook in .agents/hooks.json. Its hooks answer in JSON (exit codes
+# do not block a stop there) and run with no trust prompt, so `plan` must show this file.
+# SessionStart fires only for a new conversation, not on resume. The hook runs in .agents/,
+# so the command finds the repo root itself.
+AGY_HOOKS = ".agents/hooks.json"
+AGY_NAME = "handoff-check"
+AGY_ENTRY = {"SessionStart": [{"type": "command", "command": f'"$(git rev-parse --show-toplevel)/{CHECK}" --agy-start', "timeout": 60}],
+             "Stop": [{"type": "command", "command": f'"$(git rev-parse --show-toplevel)/{CHECK}" --agy-hook', "timeout": 60}]}
 
 # sha256 of files exactly as earlier skill versions wrote them. A repo copy that
 # matches one of these was never edited by hand, so it is safe to upgrade.
@@ -38,7 +46,8 @@ OLD_MATCHERS = {"startup"}  # matchers earlier versions wrote; safe to upgrade
 STOCK_PROCESS = {"ed84d0f8005d1171cb6dbc672ea723b40907a59c87f51ed6d55d9612e2b3b02e": "1",
                  "d8337814fa9fb76abbfed041fee7a4dbaef3c43e6e2c2cf8e91fb64545a607bd": "2"}
 STOCK_CHECK = {"699cd78ed1e51c9e4c0a53e6ba6d08a0c68edaa2921f7f52cbeb627da0fe2178": "1",
-               "cede65e00831129cc5138f81cfe1ef5028bfe6aa20ca1c386271cb95d358abae": "2.0"}
+               "cede65e00831129cc5138f81cfe1ef5028bfe6aa20ca1c386271cb95d358abae": "2.0",
+               "678de3cb005180e7d17d9e4990f34fb6c5e6ad13f4efa85c96518dbbb41f2a63": "2.1"}
 
 
 def sha(text):
@@ -77,7 +86,7 @@ def scan(root):
     tracked = len([l for l in sh(["git", "ls-files"], root).splitlines() if l])
     existing = {n: (root / n).exists() for n in
                 ["AGENTS.md", "CLAUDE.md", "TASKS.md", "HANDOFF.md", CHECK,
-                 ".claude/settings.json", ".codex/hooks.json"]}
+                 ".claude/settings.json", ".codex/hooks.json", AGY_HOOKS]}
     a = read(root / "AGENTS.md") or ""
     state = ("set_up" if PR_RE.search(a) else "partial" if any(existing.values()) else "none")
     return {"repo": str(root), "commits": int(commits), "tracked_files": tracked,
@@ -231,6 +240,41 @@ def plan_hooks(root, rel, acts):
         acts.append(Act(rel, "noop", "hooks already present"))
 
 
+def merge_agy_hooks(text):
+    """Add our named hook to .agents/hooks.json; keep every other named hook as it is."""
+    try:
+        data = json.loads(text) if text else {}
+    except json.JSONDecodeError:
+        return None, "existing file is not valid JSON; not touched"
+    if not isinstance(data, dict):
+        return None, "existing file is not a JSON object of named hooks; not touched"
+    if AGY_NAME in data:
+        if data[AGY_NAME] == AGY_ENTRY:
+            return text, []
+        return None, f"the `{AGY_NAME}` hook was edited by hand; kept yours"
+    ours = {h["command"] for hs in AGY_ENTRY.values() for h in hs}
+    if any(isinstance(h, dict) and h.get("command") in ours
+           for spec in data.values() if isinstance(spec, dict)
+           for hs in spec.values() if isinstance(hs, list) for h in hs):
+        return text, []  # the human already wired the check under another name
+    data[AGY_NAME] = AGY_ENTRY
+    return json.dumps(data, indent=2) + "\n", ["SessionStart", "Stop"]
+
+
+def plan_agy_hooks(root, acts):
+    cur = read(root / AGY_HOOKS)
+    new, added = merge_agy_hooks(cur)
+    if new is None:
+        acts.append(Act(AGY_HOOKS, "conflict", added))
+    elif cur is None:
+        acts.append(Act(AGY_HOOKS, "create", "Antigravity hooks: " + ", ".join(added)
+                        + " (Antigravity runs workspace hooks without asking)", None, new))
+    elif added:
+        acts.append(Act(AGY_HOOKS, "update", "Antigravity hooks: " + ", ".join(added) + "; other named hooks kept", cur, new))
+    else:
+        acts.append(Act(AGY_HOOKS, "noop", "hooks already present"))
+
+
 def plan_tasks_handoff(root, proj, acts, changed):
     todo = proj is None
     rows = ("| T01 | Fill in the project context in `AGENTS.md` (run the handoff-setup skill again once the repo has content) "
@@ -282,6 +326,8 @@ def build_plan(root, proj, agent, skip):
         plan_hooks(root, ".claude/settings.json", acts)
     if "codex" not in skip:
         plan_hooks(root, ".codex/hooks.json", acts)
+    if "antigravity" not in skip:
+        plan_agy_hooks(root, acts)
     first = not PR_RE.search(read(root / "AGENTS.md") or "")
     changed = any(a.kind in ("create", "update") for a in acts)
     plan_tasks_handoff(root, proj, acts, changed)
@@ -308,7 +354,7 @@ def main():
     ap.add_argument("--repo")
     ap.add_argument("--project", help="JSON file: what, layout[{path,desc}], decisions[], commands, style[]")
     ap.add_argument("--agent", default="claude")
-    ap.add_argument("--skip", default="", help="comma list: codex, claude-hooks")
+    ap.add_argument("--skip", default="", help="comma list: codex, claude-hooks, antigravity")
     a = ap.parse_args()
     root = repo_root(a.repo)
     if a.cmd == "scan":

@@ -21,7 +21,7 @@ Switching between coding agents (Claude Code, Codex, a local model, ChatGPT) on 
 | `TASKS.md` | Task queue with a claim per task, and a "Now" line |
 | `HANDOFF.md` | Append-only log, newest first: done, commit, verified, decisions, files, next, blockers |
 | `scripts/handoff-check.sh` | Fails a session that leaves work or reasoning uncommitted |
-| `.claude/settings.json`, `.codex/hooks.json` | Hooks that run the check at session start and after each turn |
+| `.claude/settings.json`, `.codex/hooks.json`, `.agents/hooks.json` | Hooks that run the check at session start and after each turn (Claude Code, Codex, Antigravity) |
 
 ## How it works
 
@@ -37,9 +37,11 @@ Commits are tagged `[<agent>:<role>] <what>`, for example `[codex:exec] port tre
 Requires `git`, `bash` and `python3`.
 
 ```bash
-# 1. Install the skill (Claude Code reads ~/.claude/skills; Codex reads ~/.agents/skills)
+# 1. Install the skill (Claude Code reads ~/.claude/skills; Codex reads ~/.agents/skills;
+#    Antigravity reads ~/.gemini/config/skills)
 git clone -b stable https://github.com/Aleptonic/handoff-setup ~/.claude/skills/handoff-setup
 ln -s ~/.claude/skills/handoff-setup ~/.agents/skills/handoff-setup   # symlink, do not copy
+ln -s ~/.claude/skills/handoff-setup ~/.gemini/config/skills/handoff-setup   # only if you use Antigravity
 
 # 2. In any git repo, preview what would change (writes nothing)
 S=~/.claude/skills/handoff-setup/scripts/bootstrap.py
@@ -47,7 +49,7 @@ python3 $S plan --repo .
 
 # 3. Apply it, then commit by path
 python3 $S apply --repo .
-git add AGENTS.md CLAUDE.md TASKS.md HANDOFF.md scripts/handoff-check.sh .claude .codex
+git add AGENTS.md CLAUDE.md TASKS.md HANDOFF.md scripts/handoff-check.sh .claude .codex .agents
 git commit -m "[claude:arch] add multi-agent handoff system"
 
 # 4. Confirm the check passes
@@ -56,7 +58,7 @@ scripts/handoff-check.sh
 
 With Claude Code installed you can also just ask: "set up the handoff in this repo". The skill drafts a project block from your README, shows you the plan, and applies it after you approve.
 
-The installer is safe to re-run. It plans first, touches only text between its own markers, never overwrites a file it did not create, and upgrades its own older unedited files while reporting a conflict on anything you edited. Options: `--project FILE` (JSON with `what`, `layout`, `decisions`, `commands`, `style`), `--agent NAME`, `--skip codex,claude-hooks`.
+The installer is safe to re-run. It plans first, touches only text between its own markers, never overwrites a file it did not create, and upgrades its own older unedited files while reporting a conflict on anything you edited. Options: `--project FILE` (JSON with `what`, `layout`, `decisions`, `commands`, `style`), `--agent NAME`, `--skip codex,claude-hooks,antigravity`.
 
 **Updating.** If you installed by `git clone`, the skill pulls its latest release from the `stable` branch each time it runs (`stable` moves only to tagged releases, so unreleased work on `main` never reaches you). Your repos change only when you approve a `plan`, so run `/handoff-setup` in a repo to bring its rules up to date. See the [changelog](CHANGELOG.md).
 
@@ -66,6 +68,7 @@ The installer is safe to re-run. It plans first, touches only text between its o
 |---|---|
 | **Claude Code** | Reads `CLAUDE.md`, which imports `AGENTS.md`. Hooks run the check automatically. |
 | **Codex** | Reads `AGENTS.md` and runs `.codex/hooks.json`. Codex asks you to review and trust each hook once (`/hooks`); after that the check runs automatically. Until then, run it by hand. |
+| **Antigravity** | Reads `AGENTS.md` and runs `.agents/hooks.json`. Antigravity runs workspace hooks without asking you first, so check the `plan` before you apply. It starts the check for each new conversation only, not when you resume one, so edits you make between sessions can count as the agent's. Tested with Antigravity CLI 1.6.4; the IDE is untested. |
 | **Local models** | Any agent that reads `AGENTS.md`, runs shell commands and commits can follow the same files. See [docs/local-agents.md](docs/local-agents.md). |
 | **ChatGPT (web)** | No repo access: paste `TASKS.md`, `HANDOFF.md` and the one spec, then commit what it returns. |
 
@@ -88,13 +91,13 @@ Three real entries, shortened and anonymised, are in [`examples/HANDOFF.example.
 
 ## Cost
 
-The process block in `AGENTS.md` is about 5 KB, roughly 1,250 tokens (a 4-characters-per-token estimate), loaded by every agent every session. The Stop hook makes an agent commit and update `HANDOFF.md` after any turn that changed files, which adds tool calls. That is the point, but it is strict. To run the check by hand instead of per turn, install with `--skip claude-hooks,codex` and run `scripts/handoff-check.sh` at session end.
+The process block in `AGENTS.md` is about 5 KB, roughly 1,250 tokens (a 4-characters-per-token estimate), loaded by every agent every session. The Stop hook makes an agent commit and update `HANDOFF.md` after any turn that changed files, which adds tool calls. That is the point, but it is strict. To run the check by hand instead of per turn, install with `--skip claude-hooks,codex,antigravity` and run `scripts/handoff-check.sh` at session end.
 
 ## Known limits
 
 - Developed and used on macOS. CI runs the smoke test on Linux and macOS. Windows is untested; use WSL or Git Bash.
 - Direct commits to `main` suit a solo developer or a small trusted group, not a branch-and-PR team. To work on another branch, check it out and tell the agent to commit there. The files and hooks keep working on that branch, so you do not need to re-run the installer.
-- Hook behavior depends on your Claude Code and Codex versions.
+- Hook behavior depends on your Claude Code, Codex and Antigravity versions.
 - Existing hand-written handoff rules in `AGENTS.md` are detected and not duplicated, conflicting rules need to be handled by you (the HUMAN).
 
 ## Tests

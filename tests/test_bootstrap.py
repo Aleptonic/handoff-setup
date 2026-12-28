@@ -2,6 +2,7 @@
 """Upgrade, merge and version-guard tests for scripts/bootstrap.py.
 
 Usage: python3 tests/test_bootstrap.py   (needs git and python3; standard library only)
+       TEST_BASH=/bin/bash python3 tests/test_bootstrap.py   # run the check script with another bash
 
 tests/smoke.sh covers a fresh install and the check script's gate. This file covers
 what the README promises on top of that: older unedited installs upgrade in place,
@@ -27,6 +28,8 @@ _spec.loader.exec_module(b)
 # Stock hashes whose source file no longer exists anywhere, so they have no fixture.
 # Keep this list short: every entry here is an upgrade path the tests cannot exercise.
 LOST_CHECK = {"cede65e00831129cc5138f81cfe1ef5028bfe6aa20ca1c386271cb95d358abae": "2.0"}
+
+BASH = os.environ.get("TEST_BASH", "bash")
 
 GIT_ENV = {**os.environ,
            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
@@ -77,7 +80,13 @@ class Repo:
         return r.stdout
 
     def check(self, *args):
-        return run(["bash", "scripts/handoff-check.sh", *args], self.path).returncode
+        return run([BASH, "scripts/handoff-check.sh", *args], self.path).returncode
+
+    def agy(self, mode, payload, cwd=None):
+        """Run an Antigravity mode as Antigravity does: JSON on stdin, from .agents/. Returns (exit, stdout)."""
+        script = str(self.path / "scripts" / "handoff-check.sh")
+        r = run([BASH, script, mode], cwd or self.path / ".agents", stdin=json.dumps(payload))
+        return r.returncode, r.stdout
 
     def changes_planned(self, *extra):
         return [l for l in self.boot("plan", *extra).splitlines() if re.match(r"^\[(CREATE|UPDATE)", l)]
@@ -365,6 +374,157 @@ class NoCommits(unittest.TestCase):
         self.assertEqual(self.r.check(), 0)
         self.r.write("AGENTS.md", self.r.read("AGENTS.md") + "\nedit\n")
         self.assertEqual(self.r.check(), 1, "an edit to a staged file was not caught")
+
+
+# ---------------------------------------------------------------- Antigravity
+# Stdin as Antigravity 1.6.4 sent it in the hook test (maintainer notes, 2026-12-28), trimmed.
+AGY_START_IN = {"conversationId": "c0ffee00-0000-4000-8000-000000000000", "hookEventName": "SessionStart",
+                "cwd": "/repo", "workspacePaths": ["/repo"], "modelName": "gemini-4-neon-high"}
+AGY_STOP_IN = {**AGY_START_IN, "hookEventName": "Stop", "executionNum": 0, "continuationActive": False,
+               "terminationReason": "NO_TOOL_CALL", "fullyIdle": True, "error": ""}
+
+
+class AntigravityInstall(unittest.TestCase):
+    def setUp(self):
+        self.r = Repo()
+
+    def tearDown(self):
+        self.r.cleanup()
+
+    def hooks(self):
+        return json.loads(self.r.read(b.AGY_HOOKS))
+
+    def test_fresh_install_writes_named_hook(self):
+        out = self.r.boot("apply")
+        self.assertIn("without asking", line_for(out, b.AGY_HOOKS))
+        self.assertEqual(self.hooks(), {b.AGY_NAME: b.AGY_ENTRY})
+        self.assertEqual(self.r.changes_planned(), [], "re-run is not idempotent")
+
+    def test_plan_lists_the_file_before_writing(self):
+        out = self.r.boot("plan")
+        self.assertIn(f"[CREATE  ] {b.AGY_HOOKS}", out)
+        self.assertFalse((self.r.path / b.AGY_HOOKS).exists(), "plan wrote the file")
+
+    def test_other_named_hooks_are_kept(self):
+        theirs = {"lint": {"PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "./lint.sh"}]}]},
+                  "off": {"enabled": False, "Stop": [{"command": "./x.sh"}]}}
+        self.r.write(b.AGY_HOOKS, json.dumps(theirs, indent=2) + "\n")
+        out = self.r.boot("apply")
+        self.assertIn("other named hooks kept", line_for(out, b.AGY_HOOKS))
+        self.assertEqual(self.hooks(), {**theirs, b.AGY_NAME: b.AGY_ENTRY})
+        self.assertEqual(self.r.changes_planned(), [], "re-run is not idempotent")
+
+    def test_invalid_or_unexpected_json_is_not_touched(self):
+        for bad in ('{"lint": [ }\n', '[{"Stop": []}]\n'):
+            with self.subTest(text=bad):
+                self.r.write(b.AGY_HOOKS, bad)
+                out = self.r.boot("apply")
+                self.assertIn(f"[CONFLICT] {b.AGY_HOOKS}", out)
+                self.assertEqual(self.r.read(b.AGY_HOOKS), bad)
+
+    def test_hand_edited_hook_is_kept(self):
+        edited = {b.AGY_NAME: {**b.AGY_ENTRY, "enabled": False}}
+        text = json.dumps(edited, indent=2) + "\n"
+        self.r.write(b.AGY_HOOKS, text)
+        out = self.r.boot("apply")
+        self.assertIn(f"[CONFLICT] {b.AGY_HOOKS}", out)
+        self.assertIn("edited by hand", line_for(out, b.AGY_HOOKS))
+        self.assertEqual(self.r.read(b.AGY_HOOKS), text)
+
+    def test_check_wired_under_another_name_is_not_duplicated(self):
+        mine = {"my-gate": {"Stop": [dict(b.AGY_ENTRY["Stop"][0])]}}
+        text = json.dumps(mine, indent=2) + "\n"
+        self.r.write(b.AGY_HOOKS, text)
+        out = self.r.boot("apply")
+        self.assertIn(f"[NOOP    ] {b.AGY_HOOKS}", out)
+        self.assertEqual(self.r.read(b.AGY_HOOKS), text)
+
+    def test_skip_antigravity(self):
+        self.r.boot("apply", "--skip", "antigravity")
+        self.assertFalse((self.r.path / b.AGY_HOOKS).exists())
+        self.assertTrue((self.r.path / ".claude/settings.json").exists(), "--skip antigravity skipped other hooks")
+
+
+class AntigravityHooks(unittest.TestCase):
+    """The check script's --agy-start / --agy-hook answers, run from .agents/ like Antigravity does."""
+
+    def setUp(self):
+        self.r = Repo()
+        self.r.boot("apply")
+        self.r.git("add", "-A")
+        self.r.git("commit", "-qm", "[claude:arch] add multi-agent handoff system")
+
+    def tearDown(self):
+        self.r.cleanup()
+
+    def assertAnswer(self, mode, payload, want=None):
+        code, out = self.r.agy(mode, payload)
+        self.assertEqual(code, 0, f"{mode} must always exit 0 (Antigravity treats other codes as a failed hook)")
+        self.assertEqual(out.count("\n"), 1, f"{mode} must print exactly one line of JSON, got: {out!r}")
+        data = json.loads(out)
+        if want is not None:
+            self.assertEqual(data, want)
+        return data
+
+    def test_start_on_clean_repo_says_nothing(self):
+        self.assertAnswer("--agy-start", AGY_START_IN, {})
+
+    def test_start_tells_the_model_what_was_already_uncommitted(self):
+        self.r.write("notes.txt", "human's own edit\n")
+        data = self.assertAnswer("--agy-start", AGY_START_IN)
+        msg = data["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("1 path(s) already uncommitted", msg)
+        self.assertIn("notes.txt", msg)
+        # and the baseline makes the end check ignore that file
+        self.assertAnswer("--agy-hook", AGY_STOP_IN, {})
+
+    def test_stop_asks_to_continue_on_uncommitted_work(self):
+        self.r.agy("--agy-start", AGY_START_IN)
+        self.r.write("work.txt", "agent work\n")
+        data = self.assertAnswer("--agy-hook", AGY_STOP_IN)
+        self.assertEqual(data["decision"], "continue")
+        self.assertIn("Changes not committed", data["reason"])
+        self.assertIn("work.txt", data["reason"])
+
+    def test_stop_asks_to_continue_when_handoff_is_stale(self):
+        self.r.write("README.md", "# changed\n")
+        self.r.git("commit", "-qam", "[antigravity:exec] change readme")
+        data = self.assertAnswer("--agy-hook", AGY_STOP_IN)
+        self.assertEqual(data["decision"], "continue")
+        self.assertIn("came after the last HANDOFF.md update", data["reason"])
+
+    def test_forced_continue_cancel_and_error_are_let_through(self):
+        self.r.write("work.txt", "agent work\n")
+        for extra in ({"continuationActive": True, "executionNum": 1},
+                      {"terminationReason": "USER_CANCELED"},
+                      {"terminationReason": "ERROR", "error": "boom"}):
+            with self.subTest(**{k: str(v) for k, v in extra.items()}):
+                self.assertAnswer("--agy-hook", {**AGY_STOP_IN, **extra}, {})
+
+    def test_reason_with_awkward_file_names_is_valid_json(self):
+        self.r.agy("--agy-start", AGY_START_IN)
+        for name in ('quote"name.txt', "back\\slash.txt", "tab\tname.txt", "ünï.txt"):
+            self.r.write(name, "x\n")
+        data = self.assertAnswer("--agy-hook", AGY_STOP_IN)
+        self.assertEqual(data["decision"], "continue")
+
+    def test_outside_a_git_repo_answers_empty(self):
+        d = Path(tempfile.mkdtemp(prefix="handoff-nogit-"))
+        try:
+            script = str(self.r.path / "scripts" / "handoff-check.sh")
+            for mode, payload in (("--agy-start", AGY_START_IN), ("--agy-hook", AGY_STOP_IN)):
+                r = run([BASH, script, mode], d, stdin=json.dumps(payload))
+                self.assertEqual((r.returncode, r.stdout), (0, "{}\n"))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_claude_and_codex_modes_unchanged(self):
+        self.r.check("--start")
+        self.r.write("work.txt", "agent work\n")
+        r = run([BASH, "scripts/handoff-check.sh", "--hook"], self.r.path, stdin="{}")
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        r = run([BASH, "scripts/handoff-check.sh", "--hook"], self.r.path, stdin='{"stop_hook_active": true}')
+        self.assertEqual(r.returncode, 0)
 
 
 if __name__ == "__main__":
