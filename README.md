@@ -101,9 +101,12 @@ The process block in `AGENTS.md` is about 5 KB, roughly 1,250 tokens (a 4-charac
 
 ```bash
 tests/smoke.sh
+python3 tests/test_bootstrap.py
 ```
 
-Installs into a throwaway repo, checks that a re-run changes nothing, then checks that the gate catches the two failures it claims to: uncommitted work at session end, and an agent commit with no `HANDOFF.md` update. It also checks agent names such as `qwen3` and `qwen-coder`, and the shell wrapper from the local-agents guide.
+`tests/smoke.sh` installs into a throwaway repo, checks that a re-run changes nothing, then checks that the gate catches the two failures it claims to: uncommitted work at session end, and an agent commit with no `HANDOFF.md` update. It also checks agent names such as `qwen3` and `qwen-coder`, and the shell wrapper from the local-agents guide.
+
+`tests/test_bootstrap.py` checks the upgrade and merge promises: unedited older rules and check scripts upgrade in place, hand edits are kept as CONFLICT, existing `AGENTS.md`, `CLAUDE.md`, `TASKS.md`, `HANDOFF.md` and hook files are merged, and a repo with no commits works. It also fails when the process block or `handoff-check.sh` changes without the old version's hash being recorded, so a release cannot strand repos on the old version.
 
 ## License
 

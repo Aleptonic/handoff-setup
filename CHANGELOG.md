@@ -2,6 +2,11 @@
 
 Two versions matter here. The **skill release** (this file, git tags) is what you clone. The **process rules version** (`v3` today) is stamped into each repo's `AGENTS.md` and changes only when the rules themselves change.
 
+## Unreleased
+
+- Tests: `tests/test_bootstrap.py` covers upgrades from process rules v1 and v2 and check script v1, hand-edited files kept as CONFLICT, merges into existing `AGENTS.md`, `CLAUDE.md`, `TASKS.md`, `HANDOFF.md` and hook files, the old `startup` matcher upgrade, and a repo with no commits. CI runs it on Linux and macOS.
+- CI fails when the process block or `handoff-check.sh` changes without recording the old version's sha256. The old copies live in `tests/fixtures/`. No change to what lands in users' repos.
+
 ## 0.1.2 (2026-12-28)
 
 - Self-update now tracks the `stable` branch, which moves only to tagged releases, instead of `main`. Clones on `main` switch to `stable` once on their next run. The README clone command uses `-b stable`.

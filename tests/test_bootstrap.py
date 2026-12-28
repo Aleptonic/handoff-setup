@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Upgrade, merge and version-guard tests for scripts/bootstrap.py.
+
+Usage: python3 tests/test_bootstrap.py   (needs git and python3; standard library only)
+
+tests/smoke.sh covers a fresh install and the check script's gate. This file covers
+what the README promises on top of that: older unedited installs upgrade in place,
+hand edits are kept, existing files are merged, and a release cannot change the
+process block or the check script without recording the old version's hash.
+
+Fixtures (tests/fixtures/):
+  process/v<N>.md   the process block exactly as process rules vN wrote it
+  check/<label>.sh  handoff-check.sh exactly as the skill wrote it at <label>
+  check/current.sh  a copy of assets/handoff-check.sh as of the current release
+"""
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parent.parent
+BOOT = SKILL / "scripts" / "bootstrap.py"
+FIX = SKILL / "tests" / "fixtures"
+
+_spec = importlib.util.spec_from_file_location("bootstrap", BOOT)
+b = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(b)
+
+# Stock hashes whose source file no longer exists anywhere, so they have no fixture.
+# Keep this list short: every entry here is an upgrade path the tests cannot exercise.
+LOST_CHECK = {"cede65e00831129cc5138f81cfe1ef5028bfe6aa20ca1c386271cb95d358abae": "2.0"}
+
+GIT_ENV = {**os.environ,
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+RERUN_FIX = ("If you changed it on purpose:\n"
+             "  1. Save the previous version as a fixture (see the names in tests/fixtures/).\n"
+             "  2. Add its sha256 to {table} in scripts/bootstrap.py{bump}.\n"
+             "  3. Save the new version as the current fixture.\n"
+             "See maintainer docs: 'Upgrade hashes'.")
+
+
+def run(cmd, cwd, stdin=None):
+    return subprocess.run(cmd, cwd=cwd, env=GIT_ENV, input=stdin, capture_output=True, text=True)
+
+
+class Repo:
+    """A throwaway git repo."""
+
+    def __init__(self, commit=True):
+        self.path = Path(tempfile.mkdtemp(prefix="handoff-test-"))
+        self.git("init", "-q")
+        if commit:
+            self.write("README.md", "# demo\n")
+            self.git("add", "README.md")
+            self.git("commit", "-qm", "init")
+
+    def git(self, *args):
+        r = run(["git", *args], self.path)
+        if r.returncode:
+            raise AssertionError(f"git {' '.join(args)} failed: {r.stderr}")
+        return r.stdout
+
+    def write(self, rel, text):
+        p = self.path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        return p
+
+    def read(self, rel):
+        return (self.path / rel).read_text()
+
+    def boot(self, cmd, *extra):
+        r = run([sys.executable, "-I", str(BOOT), cmd, "--repo", str(self.path), *extra], self.path)
+        if r.returncode:
+            raise AssertionError(f"bootstrap {cmd} failed:\n{r.stdout}\n{r.stderr}")
+        return r.stdout
+
+    def check(self, *args):
+        return run(["bash", "scripts/handoff-check.sh", *args], self.path).returncode
+
+    def changes_planned(self, *extra):
+        return [l for l in self.boot("plan", *extra).splitlines() if re.match(r"^\[(CREATE|UPDATE)", l)]
+
+    def cleanup(self):
+        shutil.rmtree(self.path, ignore_errors=True)
+
+
+def line_for(out, path):
+    """The plan/apply summary line for one file, e.g. '[UPDATE  ] AGENTS.md — ...'."""
+    for l in out.splitlines():
+        if re.match(rf"^\[[A-Z ]+\] {re.escape(path)} — ", l):
+            return l
+    raise AssertionError(f"no line for {path} in:\n{out}")
+
+
+def process_fixtures():
+    out = {}
+    for p in sorted((FIX / "process").glob("v*.md")):
+        out[int(p.stem[1:])] = p.read_text()
+    return out
+
+
+def check_fixtures():
+    return {p.stem: p.read_text() for p in sorted((FIX / "check").glob("*.sh"))}
+
+
+def agents_with(process_text, project="Demo project.", local=True):
+    """An AGENTS.md as the skill would have written it, around a given process block."""
+    parts = ["# AGENTS.md — shared rules for every agent", "",
+             "<!-- handoff:project:start -->", f"## What this repo is\n\n{project}", "<!-- handoff:project:end -->", "",
+             process_text, ""]
+    if local:
+        parts += [b.local_block(), ""]
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------- version guard
+class VersionGuard(unittest.TestCase):
+    """Fails when the process block or check script changes without recording the old hash."""
+
+    def test_process_block_matches_current_fixture(self):
+        fx = process_fixtures()
+        cur = fx.get(int(b.VERSION))
+        self.assertIsNotNone(cur, f"no fixture tests/fixtures/process/v{b.VERSION}.md for VERSION = \"{b.VERSION}\"")
+        self.assertEqual(b.process_block(), cur,
+                         f"The process block in assets/AGENTS.template.md changed, but VERSION is still "
+                         f"\"{b.VERSION}\" and tests/fixtures/process/v{b.VERSION}.md still holds the old text.\n"
+                         + RERUN_FIX.format(table="STOCK_PROCESS", bump=", and bump VERSION"))
+
+    def test_old_process_fixtures_are_recorded(self):
+        for n, text in process_fixtures().items():
+            if n == int(b.VERSION):
+                continue
+            self.assertLess(n, int(b.VERSION), f"fixture v{n}.md is newer than VERSION {b.VERSION}")
+            self.assertEqual(b.STOCK_PROCESS.get(b.sha(text)), str(n),
+                             f"tests/fixtures/process/v{n}.md is not in STOCK_PROCESS as \"{n}\": "
+                             f"repos on rules v{n} would get CONFLICT instead of an upgrade.")
+
+    def test_every_stock_process_hash_has_a_fixture(self):
+        have = {b.sha(t) for n, t in process_fixtures().items()}
+        for h, n in b.STOCK_PROCESS.items():
+            self.assertIn(h, have, f"STOCK_PROCESS entry v{n} ({h[:12]}…) has no fixture, so its upgrade is untested")
+
+    def test_current_process_block_is_not_stock(self):
+        self.assertNotIn(b.sha(b.process_block()), b.STOCK_PROCESS,
+                         "the current process block is listed in STOCK_PROCESS as an old version")
+
+    def test_check_script_matches_current_fixture(self):
+        cur = check_fixtures().get("current")
+        self.assertIsNotNone(cur, "no fixture tests/fixtures/check/current.sh")
+        self.assertEqual((SKILL / "assets" / "handoff-check.sh").read_text(), cur,
+                         "assets/handoff-check.sh changed, but tests/fixtures/check/current.sh still holds the old text.\n"
+                         + RERUN_FIX.format(table="STOCK_CHECK", bump=""))
+
+    def test_old_check_fixtures_are_recorded(self):
+        for label, text in check_fixtures().items():
+            if label == "current":
+                continue
+            self.assertEqual(b.STOCK_CHECK.get(b.sha(text)), label,
+                             f"tests/fixtures/check/{label}.sh is not in STOCK_CHECK as \"{label}\": "
+                             f"repos with that copy would get CONFLICT instead of an upgrade.")
+
+    def test_every_stock_check_hash_has_a_fixture(self):
+        have = {b.sha(t) for t in check_fixtures().values()}
+        for h, label in b.STOCK_CHECK.items():
+            if h in LOST_CHECK:
+                continue
+            self.assertIn(h, have, f"STOCK_CHECK entry {label} ({h[:12]}…) has no fixture, so its upgrade is untested")
+
+    def test_current_check_script_is_not_stock(self):
+        cur = (SKILL / "assets" / "handoff-check.sh").read_text()
+        self.assertNotIn(b.sha(cur), b.STOCK_CHECK, "the current check script is listed in STOCK_CHECK as an old version")
+
+
+# ---------------------------------------------------------------- upgrades
+class Upgrades(unittest.TestCase):
+    def setUp(self):
+        self.r = Repo()
+
+    def tearDown(self):
+        self.r.cleanup()
+
+    def test_unedited_old_process_rules_upgrade_in_place(self):
+        for n, old in process_fixtures().items():
+            if n == int(b.VERSION):
+                continue
+            for local in (True, False):  # v1 installs predate the handoff:local section
+                with self.subTest(version=n, has_local=local):
+                    r = Repo()
+                    try:
+                        r.write("AGENTS.md", agents_with(old, local=local))
+                        out = r.boot("apply")
+                        self.assertIn(f"process rules v{n} -> v{b.VERSION}", line_for(out, "AGENTS.md"))
+                        a = r.read("AGENTS.md")
+                        self.assertIn(b.process_block(), a)
+                        self.assertNotIn(old, a)
+                        self.assertEqual(a.count("<!-- handoff:local:start -->"), 1)
+                        self.assertIn("Demo project.", a, "project block was lost")
+                        self.assertEqual(r.changes_planned(), [], "re-run after the upgrade is not idempotent")
+                    finally:
+                        r.cleanup()
+
+    def test_hand_edited_old_process_rules_are_kept(self):
+        old = process_fixtures()[min(process_fixtures())]
+        edited = old.replace("\n<!-- handoff:process end -->", "\n- My own rule.\n<!-- handoff:process end -->")
+        before = self.r.write("AGENTS.md", agents_with(edited)).read_text()
+        out = self.r.boot("apply")
+        self.assertIn("[CONFLICT] AGENTS.md", out)
+        self.assertIn("edited by hand", line_for(out, "AGENTS.md"))
+        self.assertEqual(self.r.read("AGENTS.md"), before)
+
+    def test_hand_edited_current_process_rules_are_kept(self):
+        edited = b.process_block().replace("## Never", "## Never\n\n- My own rule.", 1)
+        self.assertNotEqual(edited, b.process_block())
+        before = self.r.write("AGENTS.md", agents_with(edited)).read_text()
+        out = self.r.boot("apply")
+        self.assertIn("[CONFLICT] AGENTS.md", out)
+        self.assertEqual(self.r.read("AGENTS.md"), before)
+
+    def test_unedited_old_check_script_upgrades(self):
+        current = (SKILL / "assets" / "handoff-check.sh").read_text()
+        for label, old in check_fixtures().items():
+            if label == "current":
+                continue
+            with self.subTest(label=label):
+                r = Repo()
+                try:
+                    r.write(b.CHECK, old)
+                    out = r.boot("apply")
+                    self.assertIn(f"unedited v{label} copy -> current", line_for(out, b.CHECK))
+                    self.assertEqual(r.read(b.CHECK), current)
+                    self.assertTrue(os.access(r.path / b.CHECK, os.X_OK), "upgraded script is not executable")
+                finally:
+                    r.cleanup()
+
+    def test_hand_edited_check_script_is_kept(self):
+        edited = (SKILL / "assets" / "handoff-check.sh").read_text() + "\n# my tweak\n"
+        self.r.write(b.CHECK, edited)
+        out = self.r.boot("apply")
+        self.assertIn(f"[CONFLICT] {b.CHECK}", out)
+        self.assertEqual(self.r.read(b.CHECK), edited)
+
+    def test_old_startup_matcher_is_upgraded(self):
+        old = {"hooks": {"SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": b.START_CMD}]}],
+                         "Stop": [{"hooks": [{"type": "command", "command": b.STOP_CMD}]}]}}
+        self.r.write(".claude/settings.json", json.dumps(old, indent=2) + "\n")
+        self.r.write(".codex/hooks.json", json.dumps(old, indent=2) + "\n")
+        out = self.r.boot("apply")
+        self.assertIn("SessionStart matcher -> startup|resume|clear", line_for(out, ".claude/settings.json"))
+        claude = json.loads(self.r.read(".claude/settings.json"))
+        self.assertEqual(claude["hooks"]["SessionStart"][0]["matcher"], "startup|resume|clear")
+        self.assertEqual(len(claude["hooks"]["Stop"]), 1, "Stop hook was duplicated")
+        # Codex trusts hooks by hash, so its matcher must stay as it was.
+        self.assertIn("[NOOP    ] .codex/hooks.json", out)
+        self.assertEqual(json.loads(self.r.read(".codex/hooks.json")), old)
+
+    def test_human_matcher_on_our_hook_is_left_alone(self):
+        mine = {"hooks": {"SessionStart": [{"matcher": "startup|resume", "hooks": [{"type": "command", "command": b.START_CMD}]}],
+                          "Stop": [{"hooks": [{"type": "command", "command": b.STOP_CMD}]}]}}
+        self.r.write(".claude/settings.json", json.dumps(mine, indent=2) + "\n")
+        out = self.r.boot("apply")
+        self.assertIn("[NOOP    ] .claude/settings.json", out)
+        self.assertEqual(json.loads(self.r.read(".claude/settings.json")), mine)
+
+
+# ---------------------------------------------------------------- merges into existing files
+class Merges(unittest.TestCase):
+    def setUp(self):
+        self.r = Repo()
+
+    def tearDown(self):
+        self.r.cleanup()
+
+    def test_agents_md_without_markers_gets_rules_appended(self):
+        own = "# My rules\n\nBe kind to the build.\n"
+        self.r.write("AGENTS.md", own)
+        proj = self.r.write("proj.json", json.dumps({"what": "A demo."}))
+        out = self.r.boot("apply", "--project", str(proj))
+        why = line_for(out, "AGENTS.md")
+        self.assertIn("appended process rules", why)
+        self.assertIn("project block not added", why)
+        a = self.r.read("AGENTS.md")
+        self.assertTrue(a.startswith(own.rstrip("\n")), "the human's text was changed")
+        self.assertEqual(a.count(b.process_block()), 1)
+        self.assertNotIn("handoff:project:start", a)
+        self.assertEqual(self.r.changes_planned("--project", str(proj)), [], "re-run is not idempotent")
+
+    def test_agents_md_with_handwritten_handoff_rules_is_not_touched(self):
+        own = "# Rules\n\nRun scripts/handoff-check.sh before you stop.\n"
+        self.r.write("AGENTS.md", own)
+        out = self.r.boot("apply")
+        self.assertIn("[CONFLICT] AGENTS.md", out)
+        self.assertIn("not duplicated", line_for(out, "AGENTS.md"))
+        self.assertEqual(self.r.read("AGENTS.md"), own)
+
+    def test_claude_md_without_import_gets_it_prepended(self):
+        self.r.write("CLAUDE.md", "My Claude notes.\n")
+        self.r.boot("apply")
+        self.assertEqual(self.r.read("CLAUDE.md"), "@AGENTS.md\n\nMy Claude notes.\n")
+
+    def test_settings_with_other_hooks_are_merged(self):
+        theirs = {"permissions": {"allow": ["Bash(npm test)"]},
+                  "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "./lint.sh"}]}],
+                            "Stop": [{"hooks": [{"type": "command", "command": "./notify.sh"}]}]}}
+        self.r.write(".claude/settings.json", json.dumps(theirs, indent=2) + "\n")
+        out = self.r.boot("apply")
+        self.assertIn("other settings kept", line_for(out, ".claude/settings.json"))
+        got = json.loads(self.r.read(".claude/settings.json"))
+        self.assertEqual(got["permissions"], theirs["permissions"])
+        self.assertEqual(got["hooks"]["PreToolUse"], theirs["hooks"]["PreToolUse"])
+        stops = [h["command"] for e in got["hooks"]["Stop"] for h in e["hooks"]]
+        self.assertEqual(stops, ["./notify.sh", b.STOP_CMD], "the human's Stop hook was lost or reordered")
+        self.assertEqual(got["hooks"]["SessionStart"][0]["matcher"], "startup|resume|clear")
+        self.assertEqual(self.r.changes_planned(), [], "re-run is not idempotent")
+
+    def test_invalid_json_settings_are_not_touched(self):
+        bad = '{"hooks": {"Stop": [ }\n'
+        self.r.write(".claude/settings.json", bad)
+        out = self.r.boot("apply")
+        self.assertIn("[CONFLICT] .claude/settings.json", out)
+        self.assertIn("not valid JSON", line_for(out, ".claude/settings.json"))
+        self.assertEqual(self.r.read(".claude/settings.json"), bad)
+        self.assertTrue((self.r.path / ".codex/hooks.json").exists(), "one bad file stopped the other hooks")
+
+    def test_skip_writes_no_hook_files(self):
+        self.r.boot("apply", "--skip", "codex,claude-hooks")
+        self.assertFalse((self.r.path / ".claude/settings.json").exists())
+        self.assertFalse((self.r.path / ".codex/hooks.json").exists())
+
+    def test_existing_tasks_and_handoff_are_preserved(self):
+        tasks = "# Tasks\n\n| T07 | mine |\n"
+        log = "# Handoff log\n\n- [2026-01-01 10:00, claude:exec, T07] Done: old entry.\n"
+        self.r.write("TASKS.md", tasks)
+        self.r.write("HANDOFF.md", log)
+        self.r.boot("apply")
+        self.assertEqual(self.r.read("TASKS.md"), tasks)
+        h = self.r.read("HANDOFF.md")
+        self.assertTrue(h.startswith("# Handoff log\n\n- ["), "new entry is not on top")
+        self.assertIn("Done: set up the multi-agent handoff system", h)
+        self.assertTrue(h.endswith("- [2026-01-01 10:00, claude:exec, T07] Done: old entry.\n"), "old entry was changed")
+
+
+# ---------------------------------------------------------------- repo with no commits
+class NoCommits(unittest.TestCase):
+    def setUp(self):
+        self.r = Repo(commit=False)
+
+    def tearDown(self):
+        self.r.cleanup()
+
+    def test_install_and_check_without_head(self):
+        out = self.r.boot("apply")
+        self.assertIn("[CREATE  ] AGENTS.md", out)
+        self.assertIn("Commit —", self.r.read("HANDOFF.md"))
+        # Stage part of the install so the index path in snapshot() is used.
+        self.r.git("add", "AGENTS.md", "CLAUDE.md")
+        self.assertEqual(self.r.check("--start"), 0)
+        self.assertEqual(self.r.check(), 0, "unchanged files after --start were counted")
+        self.r.write("new.txt", "x\n")
+        self.r.git("add", "new.txt")
+        self.assertEqual(self.r.check(), 1, "a newly staged file was not caught")
+        self.r.git("rm", "-q", "--cached", "new.txt")
+        (self.r.path / "new.txt").unlink()
+        self.assertEqual(self.r.check(), 0)
+        self.r.write("AGENTS.md", self.r.read("AGENTS.md") + "\nedit\n")
+        self.assertEqual(self.r.check(), 1, "an edit to a staged file was not caught")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

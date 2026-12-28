@@ -110,6 +110,8 @@ only touches text between its own markers, so the human's own sections survive.
 - **Editing this skill's templates:** when you change the process block, bump `VERSION` and add the
   old block's sha256 to `STOCK_PROCESS` in `bootstrap.py`. When you change `handoff-check.sh`, add the
   old file's sha256 to `STOCK_CHECK`. Otherwise repos on the old version report CONFLICT instead of upgrading.
+  Keep the old and new copies in `tests/fixtures/` (`process/v<N>.md`, `check/<label>.sh`, `check/current.sh`);
+  `tests/test_bootstrap.py` fails until the fixtures and hashes agree.
 - **Two installed copies:** Codex reads `~/.agents/skills`. Keep that entry a symlink to
   `~/.claude/skills/handoff-setup`, never a copy, so the two cannot drift.
 - **Nested `.claude` folders** (for example inside an app subfolder) are not touched. The hooks
