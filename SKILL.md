@@ -16,6 +16,7 @@ skill. The skill only saves the human from rebuilding them by hand.
 |---|---|
 | `AGENTS.md` | Tool-neutral rules. A project block (what the repo is, commands, decisions), a process block (handoff rules, versioned) and a local block (the repo's own process rules, never touched by the skill) |
 | `CLAUDE.md` | Imports `AGENTS.md`, plus Claude-only notes |
+| `.agents/rules/antigravity.md` | Names the agent for Antigravity (`trigger: always_on`); Antigravity reads `AGENTS.md` itself |
 | `TASKS.md` | Task queue and a "Now" line |
 | `HANDOFF.md` | Append-only log, newest first. The first entry is written by this skill, with the real date and time, so the trail starts with where the system came from |
 | `scripts/handoff-check.sh` | Fails the session if work or reasoning was left uncommitted |
@@ -114,7 +115,9 @@ only touches text between its own markers, so the human's own sections survive.
 - **Editing this skill's templates:** when you change the process block, bump `VERSION` and add the
   old block's sha256 to `STOCK_PROCESS` in `bootstrap.py`. When you change `handoff-check.sh`, add the
   old file's sha256 to `STOCK_CHECK`. Otherwise repos on the old version report CONFLICT instead of upgrading.
-  Keep the old and new copies in `tests/fixtures/` (`process/v<N>.md`, `check/<label>.sh`, `check/current.sh`);
+  The same goes for `assets/antigravity.rule.md` and `STOCK_AGY_RULE`.
+  Keep the old and new copies in `tests/fixtures/` (`process/v<N>.md`, `check/<label>.sh`, `check/current.sh`,
+  `agy-rule/<label>.md`, `agy-rule/current.md`);
   `tests/test_bootstrap.py` fails until the fixtures and hashes agree.
 - **Installed copies:** Codex reads `~/.agents/skills` and Antigravity reads `~/.gemini/config/skills`.
   Keep those entries symlinks to `~/.claude/skills/handoff-setup`, never copies, so they cannot drift.

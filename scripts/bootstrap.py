@@ -36,6 +36,7 @@ OLD_MATCHERS = {"startup"}  # matchers earlier versions wrote; safe to upgrade
 # SessionStart fires only for a new conversation, not on resume. The hook runs in .agents/,
 # so the command finds the repo root itself.
 AGY_HOOKS = ".agents/hooks.json"
+AGY_RULE = ".agents/rules/antigravity.md"  # names the agent; Antigravity loads always_on rules every turn
 AGY_NAME = "handoff-check"
 AGY_ENTRY = {"SessionStart": [{"type": "command", "command": f'"$(git rev-parse --show-toplevel)/{CHECK}" --agy-start', "timeout": 60}],
              "Stop": [{"type": "command", "command": f'"$(git rev-parse --show-toplevel)/{CHECK}" --agy-hook', "timeout": 60}]}
@@ -45,6 +46,7 @@ AGY_ENTRY = {"SessionStart": [{"type": "command", "command": f'"$(git rev-parse 
 # Anything else is the human's edit and is kept (reported as CONFLICT).
 STOCK_PROCESS = {"ed84d0f8005d1171cb6dbc672ea723b40907a59c87f51ed6d55d9612e2b3b02e": "1",
                  "d8337814fa9fb76abbfed041fee7a4dbaef3c43e6e2c2cf8e91fb64545a607bd": "2"}
+STOCK_AGY_RULE = {}  # sha256 -> label of .agents/rules/antigravity.md as earlier versions wrote it
 STOCK_CHECK = {"699cd78ed1e51c9e4c0a53e6ba6d08a0c68edaa2921f7f52cbeb627da0fe2178": "1",
                "cede65e00831129cc5138f81cfe1ef5028bfe6aa20ca1c386271cb95d358abae": "2.0",
                "678de3cb005180e7d17d9e4990f34fb6c5e6ad13f4efa85c96518dbbb41f2a63": "2.1"}
@@ -86,7 +88,7 @@ def scan(root):
     tracked = len([l for l in sh(["git", "ls-files"], root).splitlines() if l])
     existing = {n: (root / n).exists() for n in
                 ["AGENTS.md", "CLAUDE.md", "TASKS.md", "HANDOFF.md", CHECK,
-                 ".claude/settings.json", ".codex/hooks.json", AGY_HOOKS]}
+                 ".claude/settings.json", ".codex/hooks.json", AGY_HOOKS, AGY_RULE]}
     a = read(root / "AGENTS.md") or ""
     state = ("set_up" if PR_RE.search(a) else "partial" if any(existing.values()) else "none")
     return {"repo": str(root), "commits": int(commits), "tracked_files": tracked,
@@ -261,6 +263,19 @@ def merge_agy_hooks(text):
     return json.dumps(data, indent=2) + "\n", ["SessionStart", "Stop"]
 
 
+def plan_agy_rule(root, acts):
+    src = (ASSETS / "antigravity.rule.md").read_text()
+    cur = read(root / AGY_RULE)
+    if cur is None:
+        acts.append(Act(AGY_RULE, "create", "Antigravity rule: agent name `antigravity`", None, src))
+    elif cur == src:
+        acts.append(Act(AGY_RULE, "noop", "identical to the skill's copy"))
+    elif sha(cur) in STOCK_AGY_RULE:
+        acts.append(Act(AGY_RULE, "update", f"unedited v{STOCK_AGY_RULE[sha(cur)]} copy -> current", cur, src))
+    else:
+        acts.append(Act(AGY_RULE, "conflict", "differs from the skill's copy; kept yours"))
+
+
 def plan_agy_hooks(root, acts):
     cur = read(root / AGY_HOOKS)
     new, added = merge_agy_hooks(cur)
@@ -328,6 +343,7 @@ def build_plan(root, proj, agent, skip):
         plan_hooks(root, ".codex/hooks.json", acts)
     if "antigravity" not in skip:
         plan_agy_hooks(root, acts)
+        plan_agy_rule(root, acts)
     first = not PR_RE.search(read(root / "AGENTS.md") or "")
     changed = any(a.kind in ("create", "update") for a in acts)
     plan_tasks_handoff(root, proj, acts, changed)

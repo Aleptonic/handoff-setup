@@ -18,6 +18,7 @@ Switching between coding agents (Claude Code, Codex, a local model, ChatGPT) on 
 |---|---|
 | `AGENTS.md` | Tool-neutral rules: a project block, a versioned process block, and a local block for your own rules |
 | `CLAUDE.md` | Imports `AGENTS.md`, plus Claude-only notes |
+| `.agents/rules/antigravity.md` | Gives Antigravity its agent name (`antigravity`); it reads `AGENTS.md` on its own |
 | `TASKS.md` | Task queue with a claim per task, and a "Now" line |
 | `HANDOFF.md` | Append-only log, newest first: done, commit, verified, decisions, files, next, blockers |
 | `scripts/handoff-check.sh` | Fails a session that leaves work or reasoning uncommitted |
@@ -68,7 +69,7 @@ The installer is safe to re-run. It plans first, touches only text between its o
 |---|---|
 | **Claude Code** | Reads `CLAUDE.md`, which imports `AGENTS.md`. Hooks run the check automatically. |
 | **Codex** | Reads `AGENTS.md` and runs `.codex/hooks.json`. Codex asks you to review and trust each hook once (`/hooks`); after that the check runs automatically. Until then, run it by hand. |
-| **Antigravity** | Reads `AGENTS.md` and runs `.agents/hooks.json`. Antigravity runs workspace hooks without asking you first, so check the `plan` before you apply. It starts the check for each new conversation only, not when you resume one, so edits you make between sessions can count as the agent's. Tested with Antigravity CLI 1.6.4; the IDE is untested. |
+| **Antigravity** | Reads `AGENTS.md`, gets its agent name from `.agents/rules/antigravity.md`, and runs `.agents/hooks.json`. Antigravity runs workspace hooks without asking you first, so check the `plan` before you apply. It starts the check for each new conversation only, not when you resume one, so edits you make between sessions can count as the agent's. Tested with Antigravity CLI 1.6.4; the IDE is untested. |
 | **Local models** | Any agent that reads `AGENTS.md`, runs shell commands and commits can follow the same files. See [docs/local-agents.md](docs/local-agents.md). |
 | **ChatGPT (web)** | No repo access: paste `TASKS.md`, `HANDOFF.md` and the one spec, then commit what it returns. |
 

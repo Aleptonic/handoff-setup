@@ -17,7 +17,7 @@ cd "$T"; git init -q; git config user.email t@example.com; git config user.name 
 echo "# demo" > README.md; git add README.md; git commit -qm init
 
 python3 -I "$BOOT" apply --repo "$T" >/dev/null
-for f in AGENTS.md CLAUDE.md TASKS.md HANDOFF.md scripts/handoff-check.sh .claude/settings.json .codex/hooks.json .agents/hooks.json; do
+for f in AGENTS.md CLAUDE.md TASKS.md HANDOFF.md scripts/handoff-check.sh .claude/settings.json .codex/hooks.json .agents/hooks.json .agents/rules/antigravity.md; do
   [ -e "$f" ] && pass "created $f" || fail "missing $f"
 done
 

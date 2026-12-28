@@ -13,6 +13,7 @@ Fixtures (tests/fixtures/):
   process/v<N>.md   the process block exactly as process rules vN wrote it
   check/<label>.sh  handoff-check.sh exactly as the skill wrote it at <label>
   check/current.sh  a copy of assets/handoff-check.sh as of the current release
+  agy-rule/<label>.md, agy-rule/current.md   the same for assets/antigravity.rule.md
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -114,6 +115,10 @@ def check_fixtures():
     return {p.stem: p.read_text() for p in sorted((FIX / "check").glob("*.sh"))}
 
 
+def rule_fixtures():
+    return {p.stem: p.read_text() for p in sorted((FIX / "agy-rule").glob("*.md"))}
+
+
 def agents_with(process_text, project="Demo project.", local=True):
     """An AGENTS.md as the skill would have written it, around a given process block."""
     parts = ["# AGENTS.md — shared rules for every agent", "",
@@ -176,6 +181,25 @@ class VersionGuard(unittest.TestCase):
             if h in LOST_CHECK:
                 continue
             self.assertIn(h, have, f"STOCK_CHECK entry {label} ({h[:12]}…) has no fixture, so its upgrade is untested")
+
+    def test_antigravity_rule_matches_current_fixture(self):
+        cur = rule_fixtures().get("current")
+        self.assertIsNotNone(cur, "no fixture tests/fixtures/agy-rule/current.md")
+        self.assertEqual((SKILL / "assets" / "antigravity.rule.md").read_text(), cur,
+                         "assets/antigravity.rule.md changed, but tests/fixtures/agy-rule/current.md still holds the old text.\n"
+                         + RERUN_FIX.format(table="STOCK_AGY_RULE", bump=""))
+
+    def test_old_antigravity_rules_are_recorded(self):
+        have = set()
+        for label, text in rule_fixtures().items():
+            have.add(b.sha(text))
+            if label != "current":
+                self.assertEqual(b.STOCK_AGY_RULE.get(b.sha(text)), label,
+                                 f"tests/fixtures/agy-rule/{label}.md is not in STOCK_AGY_RULE as \"{label}\"")
+        for h, label in b.STOCK_AGY_RULE.items():
+            self.assertIn(h, have, f"STOCK_AGY_RULE entry {label} has no fixture")
+        cur = (SKILL / "assets" / "antigravity.rule.md").read_text()
+        self.assertNotIn(b.sha(cur), b.STOCK_AGY_RULE, "the current rule is listed in STOCK_AGY_RULE")
 
     def test_current_check_script_is_not_stock(self):
         cur = (SKILL / "assets" / "handoff-check.sh").read_text()
@@ -439,9 +463,44 @@ class AntigravityInstall(unittest.TestCase):
         self.assertIn(f"[NOOP    ] {b.AGY_HOOKS}", out)
         self.assertEqual(self.r.read(b.AGY_HOOKS), text)
 
+    def test_fresh_install_writes_the_name_rule(self):
+        out = self.r.boot("apply")
+        self.assertIn("agent name `antigravity`", line_for(out, b.AGY_RULE))
+        rule = self.r.read(b.AGY_RULE)
+        self.assertEqual(rule, (SKILL / "assets" / "antigravity.rule.md").read_text())
+        self.assertTrue(rule.startswith("---\ntrigger: always_on\n---\n"), "rule must load every turn")
+        self.assertIn("Agent name: `antigravity`", rule)
+
+    def test_edited_name_rule_is_kept(self):
+        mine = "---\ntrigger: always_on\n---\n\n- Agent name: `agy`.\n"
+        self.r.write(b.AGY_RULE, mine)
+        out = self.r.boot("apply")
+        self.assertIn(f"[CONFLICT] {b.AGY_RULE}", out)
+        self.assertEqual(self.r.read(b.AGY_RULE), mine)
+
+    def test_other_rules_in_the_folder_are_untouched(self):
+        self.r.write(".agents/rules/style.md", "Use tabs.\n")
+        self.r.boot("apply")
+        self.assertEqual(self.r.read(".agents/rules/style.md"), "Use tabs.\n")
+
+    def test_old_name_rules_upgrade(self):
+        current = (SKILL / "assets" / "antigravity.rule.md").read_text()
+        for label, old in rule_fixtures().items():
+            if label == "current":
+                continue
+            with self.subTest(label=label):
+                r = Repo()
+                try:
+                    r.write(b.AGY_RULE, old)
+                    self.assertIn(f"unedited v{label} copy -> current", line_for(r.boot("apply"), b.AGY_RULE))
+                    self.assertEqual(r.read(b.AGY_RULE), current)
+                finally:
+                    r.cleanup()
+
     def test_skip_antigravity(self):
         self.r.boot("apply", "--skip", "antigravity")
         self.assertFalse((self.r.path / b.AGY_HOOKS).exists())
+        self.assertFalse((self.r.path / b.AGY_RULE).exists())
         self.assertTrue((self.r.path / ".claude/settings.json").exists(), "--skip antigravity skipped other hooks")
 
 
